@@ -1,0 +1,7 @@
+Login Help
+
+If login fails:
+1. Verify username
+2. Reset password
+3. Clear browser cookies
+4. Try another browser
