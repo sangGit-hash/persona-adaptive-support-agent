@@ -1,43 +1,45 @@
-# Persona Adaptive Customer Support Agent
+#  Persona Adaptive Customer Support Agent
 
-## Overview
-This project is an AI-powered customer support assistant that adapts responses based on customer persona using Gemini AI and Retrieval-Augmented Generation (RAG).
+## Project Overview
+This project is an AI-powered customer support system that adapts responses based on user persona using LLMs and Retrieval-Augmented Generation (RAG).  
+It detects whether the user is a Technical Expert, Frustrated User, or Business Executive and responds accordingly.  
+It also escalates complex issues to a human agent.
+
+---
 
 ## Features
-- Persona Classification
-- RAG with ChromaDB
-- Gemini AI Response Generation
-- Human Escalation
-- Streamlit Web Interface
 
-## Technologies
-- Python
+- Persona Detection (Technical / Frustrated / Business)
+- RAG-based Knowledge Retrieval
+- Context-aware AI Responses
+- Automatic Escalation Logic
+- Human Handoff Summary
+- Streamlit UI Chat Interface
+
+---
+
+## Tech Stack
+
+- Python 3.11+
 - Streamlit
-- Google Gemini API
-- ChromaDB
-- LangChain Text Splitters
+- Sentence Transformers
 - PyPDF
+- NumPy
+- Scikit-learn
+- Dotenv
 
-## Installation
+---
 
-pip install -r requirements.txt
+## Architecture
 
-streamlit run app.py
+User Query  
+→ Persona Detection  
+→ RAG Retrieval (Vector Search)  
+→ Context Injection  
+→ Response Generation  
+→ Escalation Check  
+→ Human Handoff (if needed)
 
-## Folder Structure
+---
 
-app.py
-src/
-data/
-requirements.txt
-README.md
-
-## Sample Personas
-- Technical Expert
-- Frustrated User
-- Business Executive
-
-## Sample Output
-- Adaptive AI responses
-- Retrieved knowledge base
-- Escalation JSON for sensitive issues
+## 📁 Project Structure
