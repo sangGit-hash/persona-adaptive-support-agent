@@ -1,132 +1,103 @@
 import os
-from typing import List, Dict
-
-import chromadb
+import numpy as np
+from sentence_transformers import SentenceTransformer
+from src.config import TOP_K, EMBEDDING_MODEL
 from pypdf import PdfReader
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from google import genai
-from dotenv import load_dotenv
-
-load_dotenv()
 
 
 class RAGPipeline:
 
-    def __init__(self, db_path="./chroma_db"):
+    def __init__(self):
+        self.model = SentenceTransformer(EMBEDDING_MODEL)
+        self.chunks = []
+        self.embeddings = None
+        self.loaded_files = set()   # ✅ prevents duplicate ingestion
 
-        self.client = genai.Client(
-            api_key=os.getenv("GEMINI_API_KEY")
-        )
+    def ingest_file(self, path):
 
-        self.chroma_client = chromadb.PersistentClient(path=db_path)
+        filename = os.path.basename(path)
 
-        self.collection = self.chroma_client.get_or_create_collection(
-            name="support_docs"
-        )
-
-        self.splitter = RecursiveCharacterTextSplitter(
-            chunk_size=500,
-            chunk_overlap=50
-        )
-
-    def load_text_file(self, file_path):
-
-        with open(file_path, "r", encoding="utf-8") as f:
-            return f.read()
-
-    def load_pdf_file(self, file_path):
-
-        reader = PdfReader(file_path)
+        # ❌ skip if already loaded
+        if filename in self.loaded_files:
+            return
 
         text = ""
 
-        for page in reader.pages:
-            text += (page.extract_text() or "") + "\n"
+        try:
+            if path.lower().endswith(".pdf"):
+                reader = PdfReader(path)
+                for page in reader.pages:
+                    page_text = page.extract_text()
+                    if page_text:
+                        text += page_text + "\n"
+            else:
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    text = f.read()
 
-        return text
+        except Exception as e:
+            print("File error:", path, e)
+            return
 
-    def get_embedding(self, text):
+        if not text.strip():
+            return
 
-        response = self.client.models.embed_content(
-             model="gemini-embedding-001",
-            contents=text
-        )
+        self.loaded_files.add(filename)
 
-        return response.embeddings[0].values
+        # chunking
+        chunks = []
+        for i in range(0, len(text), 500):
+            chunk = text[i:i+500].strip()
+            if chunk:
+                chunks.append(chunk)
 
-    def ingest_file(self, file_path):
+        # remove duplicate chunks
+        chunks = list(set(chunks))
 
-        if file_path.endswith(".pdf"):
-            text = self.load_pdf_file(file_path)
-        else:
-            text = self.load_text_file(file_path)
-
-        chunks = self.splitter.split_text(text)
-
-        for index, chunk in enumerate(chunks):
-
-            embedding = self.get_embedding(chunk)
-
-            self.collection.add(
-
-                ids=[f"{os.path.basename(file_path)}_{index}"],
-
-                embeddings=[embedding],
-
-                documents=[chunk],
-
-                metadatas=[
-
-                    {
-                        "source": os.path.basename(file_path)
-                    }
-
-                ]
-
-            )
-
-    def retrieve(self, query, top_k=3):
-
-        count = self.collection.count()
-
-        if count == 0:
-            return []
-
-        embedding = self.get_embedding(query)
-
-        results = self.collection.query(
-
-            query_embeddings=[embedding],
-
-            n_results=min(top_k, count)
-
-        )
-
-        output = []
-
-        docs = results.get("documents", [[]])[0]
-        metas = results.get("metadatas", [[]])[0]
-        distances = results.get("distances", [[]])[0]
-
-        for doc, meta, distance in zip(docs, metas, distances):
-
-            output.append({
-
-                "text": doc,
-
-                "source": meta.get("source", ""),
-
-                "score": round(1 - distance, 3)
-
+        for c in chunks:
+            self.chunks.append({
+                "text": c,
+                "source": filename
             })
 
-        return output
+        self._embed()
 
+    def _embed(self):
 
-if __name__ == "__main__":
+        if not self.chunks:
+            return
 
-    rag = RAGPipeline()
+        texts = [c["text"] for c in self.chunks]
+        self.embeddings = self.model.encode(texts, normalize_embeddings=True)
 
-    print("RAG Pipeline initialized successfully.")
+    def retrieve(self, query):
 
-    print("Documents in DB :", rag.collection.count())
+        if self.embeddings is None or len(self.chunks) == 0:
+            return [], []
+
+        q_emb = self.model.encode([query], normalize_embeddings=True)[0]
+
+        scores = np.dot(self.embeddings, q_emb)
+
+        top_idx = np.argsort(scores)[::-1]
+
+        results = []
+        seen = set()
+        top_scores = []
+
+        for i in top_idx:
+
+            chunk = self.chunks[i]
+            source = chunk["source"]
+
+            # avoid duplicate sources
+            if source in seen:
+                continue
+
+            seen.add(source)
+            results.append(chunk)
+            top_scores.append(float(scores[i]))
+
+            if len(results) == TOP_K:
+                break
+
+        return results, top_scores

@@ -1,105 +1,79 @@
 import os
 import streamlit as st
-from dotenv import load_dotenv
 
-load_dotenv()
+from src.classifier import classify_customer_persona
+from src.rag_pipeline import RAGPipeline
+from src.generator import generate_response
+from src.escalator import should_escalate, generate_handoff
 
-st.set_page_config(
-    page_title="Persona Adaptive Support Agent",
-    page_icon="🤖",
-    layout="wide"
-)
+st.set_page_config(page_title="Persona Support Agent", layout="wide")
 
 st.title("🤖 Persona Adaptive Customer Support Agent")
 
-try:
-    from src.classifier import classify_customer_persona
-    from src.rag_pipeline import RAGPipeline
-    from src.generator import generate_response
-    from src.escalator import should_escalate, generate_handoff
 
-    st.success("✅ All modules imported successfully.")
+# Load RAG once
+@st.cache_resource
+def load_rag():
+    return RAGPipeline()
 
-except Exception as e:
-    st.error(f"Import Error:\n\n{e}")
-    st.stop()
+rag = load_rag()
 
-try:
-    rag = RAGPipeline()
-    st.success("✅ RAG Pipeline initialized.")
 
-except Exception as e:
-    st.error(f"RAG Initialization Error:\n\n{e}")
-    st.stop()
+# Load documents once
+if "loaded" not in st.session_state:
 
-try:
+    if os.path.exists("data"):
+        for file in os.listdir("data"):
+            rag.ingest_file(os.path.join("data", file))
 
-    if "documents_loaded" not in st.session_state:
+    st.session_state.loaded = True
 
-        if os.path.exists("data"):
 
-            for file in os.listdir("data"):
+# Input box
+query = st.text_area("Ask your question")
 
-                path = os.path.join("data", file)
-
-                try:
-                    rag.ingest_file(path)
-
-                except Exception as ex:
-                    st.warning(f"Skipped {file}: {ex}")
-
-        st.session_state.documents_loaded = True
-
-except Exception as e:
-    st.error(f"Document Loading Error:\n\n{e}")
-
-user_query = st.text_area("Ask your question")
-
+# Button
 if st.button("Generate Response"):
 
-    if user_query.strip() == "":
-        st.warning("Please enter a question.")
+    if not query.strip():
+        st.warning("Please enter a question")
         st.stop()
 
-    try:
+    # 1. Persona detection
+    persona = classify_customer_persona(query)["persona"]
 
-        persona_result = classify_customer_persona(user_query)
+    st.subheader("Detected Persona")
+    st.success(persona)
 
-        persona = persona_result["persona"]
+    # 2. Retrieval
+    context, scores = rag.retrieve(query)
 
-        st.subheader("Detected Persona")
-        st.success(persona)
+    st.subheader("Retrieved Context")
 
-        context = rag.retrieve(user_query)
+    if context:
+        for i, c in enumerate(context):
+            st.markdown(f"### Source {i+1}: {c['source']}")
+            st.write(c["text"])
+            st.markdown("---")
+    else:
+        st.warning("No relevant context found")
 
-        st.subheader("Retrieved Sources")
+    max_score = max(scores) if scores else 0
 
-        st.json(context)
+    # 3. Escalation check
+    if should_escalate(query, context, max_score):
 
-        if should_escalate(user_query, context):
+        st.error("🚨 Escalation Triggered")
 
-            st.error("Escalation Required")
+        handoff = generate_handoff(query, persona, context, scores)
 
-            handoff = generate_handoff(
-                user_query,
-                persona,
-                context
-            )
+        st.subheader("Handoff JSON")
+        st.json(handoff)
 
-            st.code(handoff)
+    else:
 
-        else:
+        # 4. Response generation
+        response = generate_response(query, persona, context)
 
-            response = generate_response(
-                user_query,
-                persona,
-                context
-            )
-
-            st.subheader("Response")
-
-            st.write(response)
-
-    except Exception as e:
-
-        st.error(f"Runtime Error:\n\n{e}")
+        st.subheader("Response")
+        st.write(response)

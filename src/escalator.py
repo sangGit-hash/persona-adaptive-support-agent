@@ -1,78 +1,42 @@
-import json
+def should_escalate(query, context, max_score):
 
-CONFIDENCE_THRESHOLD = 0.40
+    query_lower = query.lower()
 
-SENSITIVE_KEYWORDS = [
-    "billing",
-    "refund",
-    "payment",
-    "legal",
-    "account modification",
-    "duplicate charge"
-]
-
-
-def should_escalate(user_query, context_chunks):
-
-    best_score = 0.0
-
-    if context_chunks:
-        best_score = max(chunk["score"] for chunk in context_chunks)
-
-    user_text = user_query.lower()
-
-    for word in SENSITIVE_KEYWORDS:
-        if word in user_text:
-            return True
-
-    if best_score < CONFIDENCE_THRESHOLD:
+    # ❌ No context at all → escalate
+    if not context:
         return True
+
+    # 🚨 High-risk cases → always escalate
+    high_risk_keywords = ["legal", "fraud", "chargeback", "lawsuit"]
+    if any(word in query_lower for word in high_risk_keywords):
+        return True
+
+    # 🧠 Billing/refund cases → DO NOT escalate if docs exist
+    billing_keywords = ["billing", "refund", "payment", "charge"]
+    if any(word in query_lower for word in billing_keywords):
+        return False
+
+    # 📊 Confidence-based decision (MAIN FIX)
+    if max_score is None:
+        return True
+
+    if max_score < 0.35:
+        return True  # low confidence → escalate
 
     return False
 
 
-def generate_handoff(user_query, persona, context_chunks):
+def generate_handoff(query, persona, context, scores=None):
 
-    return json.dumps(
-        {
-            "persona": persona,
-            "customer_issue": user_query,
-            "retrieved_sources": [
-                chunk["source"] for chunk in context_chunks
-            ],
-            "confidence_score": max(
-                [chunk["score"] for chunk in context_chunks],
-                default=0.0,
-            ),
-            "recommended_action":
-                "Assign to human support specialist."
-        },
-        indent=4,
-    )
-
-
-if __name__ == "__main__":
-
-    sample_context = [
-        {
-            "source": "billing_policy.txt",
-            "score": 0.32
-        }
-    ]
-
-    query = "I want refund for duplicate payment"
-
-    if should_escalate(query, sample_context):
-
-        print("Escalation Triggered\n")
-
-        print(
-            generate_handoff(
-                query,
-                "Frustrated User",
-                sample_context
-            )
-        )
-
-    else:
-        print("No Escalation")
+    return {
+        "persona": persona,
+        "customer_issue": query,
+        "retrieved_sources": list(set([c["source"] for c in context])),
+        "confidence_score": max(scores) if scores else 0,
+        "attempted_steps": [
+            "RAG retrieval performed",
+            "Context analyzed",
+            "Escalation rule evaluation"
+        ],
+        "recommended_action": "Escalate only if unresolved or low confidence"
+    }
