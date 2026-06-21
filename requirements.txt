@@ -1,6 +1,6 @@
 streamlit
-google-genai
-chromadb
 python-dotenv
-langchain-text-splitters
+numpy
+sentence-transformers
+scikit-learn
 pypdf
